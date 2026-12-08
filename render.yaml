@@ -1,0 +1,46 @@
+services:
+  - type: web
+    name: medisense-api
+    runtime: python
+    plan: free
+    buildCommand: pip install --upgrade pip && pip install ".[postgres]"
+    startCommand: alembic -c alembic.ini upgrade head && uvicorn backend.app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.10
+      - key: APP_ENV
+        value: production
+      - key: MODEL_MODE
+        value: demo
+      - key: EMBEDDING_BACKEND
+        value: hash
+      - key: CLINICAL_TRIALS_MODE
+        value: offline_demo
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: medisense-db
+          property: connectionString
+      - key: CORS_ORIGINS
+        value: "*"
+
+  - type: web
+    name: medisense-web
+    runtime: node
+    plan: free
+    rootDir: frontend
+    buildCommand: npm install && npm run build
+    startCommand: npm run start
+    envVars:
+      - key: NODE_VERSION
+        value: 22
+      - key: NEXT_PUBLIC_API_URL
+        sync: false
+
+databases:
+  - name: medisense-db
+    plan: free
+    databaseName: medisense
+    user: medisense

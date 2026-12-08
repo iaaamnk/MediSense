@@ -1,0 +1,987 @@
+# MediSense AI — Clinical Trial Discovery & Eligibility Matching
+## Feature Implementation Specification
+
+**Feature:** Clinical Trial Discovery and Patient-to-Trial Matching  
+**Platform:** MediSense AI  
+**Backend:** FastAPI  
+**Orchestration:** LangGraph  
+**Retrieval:** Hybrid RAG (BM25 + Dense Retrieval + RRF)  
+**External Data Source:** ClinicalTrials.gov API v2  
+**Deployment Philosophy:** CPU-friendly, modular, zero mandatory paid APIs
+
+---
+
+# 1. Feature Overview
+
+## 1.1 Objective
+
+Introduce a Clinical Trial Discovery and Eligibility Matching module into MediSense AI.
+
+The module should analyze a patient's existing structured medical evidence, retrieve relevant clinical trials from ClinicalTrials.gov, evaluate their eligibility criteria against available patient information, and return the 20 highest-ranked relevant trials.
+
+The system must explain why each trial matches, which eligibility conditions are satisfied, which conditions fail, and which require additional information.
+
+This is an evidence-discovery feature, not a clinical decision-making or enrollment approval system.
+
+## 1.2 Core User Journey
+
+1. User uploads medical reports into MediSense AI.
+2. Existing ingestion pipelines extract structured medical evidence.
+3. The user initiates clinical trial discovery for a patient.
+4. The system constructs a structured patient profile from authorized evidence.
+5. ClinicalTrials.gov is queried for relevant studies.
+6. Candidate studies are retrieved using Hybrid RAG.
+7. Trial eligibility criteria are parsed into structured rules.
+8. A deterministic eligibility engine evaluates available patient attributes.
+9. Candidate studies are reranked.
+10. The system returns the top 20 relevant trials with eligibility explanations.
+
+## 1.3 Important Distinction
+
+The system must distinguish between:
+
+- **Relevance:** How closely a clinical trial relates to the patient's medical profile.
+- **Eligibility:** Whether the available patient information satisfies the trial's inclusion and exclusion criteria.
+
+A highly relevant trial is not necessarily an eligible trial.
+
+Never present a relevance score as a probability of enrollment, treatment success, or clinical benefit.
+
+---
+
+# 2. External Data Integration
+
+## 2.1 Primary Data Source
+
+Use ClinicalTrials.gov API v2.
+
+Official website:
+https://clinicaltrials.gov/
+
+API documentation:
+https://clinicaltrials.gov/data-api/about-api
+
+No mandatory paid API key should be required.
+
+## 2.2 API Endpoints
+
+Study search:
+
+`GET https://clinicaltrials.gov/api/v2/studies`
+
+Individual study retrieval:
+
+`GET https://clinicaltrials.gov/api/v2/studies/{NCT_ID}`
+
+Use the API's documented search parameters and field selection functionality.
+
+## 2.3 Required Trial Attributes
+
+Normalize the following information:
+
+| Attribute | Description |
+|---|---|
+| NCT ID | Unique study identifier |
+| Brief title | Trial title |
+| Official title | Full study title |
+| Conditions | Medical conditions investigated |
+| Interventions | Treatments or interventions |
+| Study phase | Clinical trial phase |
+| Study type | Interventional or observational |
+| Recruitment status | Current recruitment status |
+| Minimum age | Minimum participant age |
+| Maximum age | Maximum participant age |
+| Sex | Eligibility sex requirement |
+| Healthy volunteers | Whether healthy volunteers are accepted |
+| Inclusion criteria | Required participant conditions |
+| Exclusion criteria | Conditions preventing participation |
+| Locations | Study locations |
+| Sponsor | Responsible organization |
+| Last updated | Registry update date |
+| Study URL | Official ClinicalTrials.gov URL |
+
+Do not download unnecessary fields.
+
+Preserve the original eligibility criteria alongside normalized versions for traceability.
+
+## 2.4 API Integration Requirements
+
+Implement:
+
+- HTTP timeout.
+- Bounded retries with exponential backoff.
+- Rate-limit handling.
+- Pagination.
+- Response validation.
+- Duplicate study prevention.
+- Content-based caching.
+- Graceful handling of unavailable registry services.
+
+Do not repeatedly download the same unchanged trial record.
+
+Cache records using NCT ID and registry update metadata.
+
+External registry data must remain distinguishable from patient-generated evidence.
+
+---
+
+# 3. Patient Profile Construction
+
+## 3.1 Source of Patient Information
+
+Reuse the existing MediSense evidence architecture.
+
+Potential sources:
+
+- Extracted laboratory results.
+- Medical history.
+- Diagnoses explicitly documented in records.
+- Medication history.
+- Vital measurements.
+- Existing structured patient information.
+
+Only use information the authenticated user is authorized to access.
+
+Do not infer diagnoses from isolated laboratory values.
+
+## 3.2 Normalized Patient Profile
+
+Create a dedicated Pydantic schema.
+
+Suggested attributes:
+
+- Patient ID.
+- Age or date of birth, where available and authorized.
+- Sex information relevant to trial criteria.
+- Documented medical conditions.
+- Relevant laboratory findings.
+- Medication history.
+- Treatment history.
+- Comorbidities.
+- Relevant medical procedures.
+- Evidence source IDs.
+- Evidence timestamps.
+- Missing information indicators.
+
+Every extracted attribute must retain its source evidence ID.
+
+## 3.3 Evidence Confidence
+
+Each patient attribute should contain:
+
+- Extracted value.
+- Normalized value.
+- Unit, where applicable.
+- Source ID.
+- Source document ID.
+- Confidence.
+- Observation date.
+- Verification status.
+
+Never silently convert missing information into a negative finding.
+
+Example:
+
+If smoking history is unavailable, the system must record it as unknown rather than assuming the patient is a non-smoker.
+
+---
+
+# 4. Clinical Trial Retrieval Architecture
+
+## 4.1 Retrieval Strategy
+
+Reuse the existing Hybrid RAG implementation.
+
+Do not build another independent vector database or retrieval framework.
+
+Use:
+
+1. Sparse retrieval using BM25.
+2. Dense semantic retrieval.
+3. Reciprocal Rank Fusion.
+4. Optional reranking.
+
+## 4.2 Trial Chunking
+
+Create trial-specific chunks.
+
+Recommended structure:
+
+- Trial overview.
+- Condition and intervention information.
+- Inclusion criteria.
+- Exclusion criteria.
+- Age and sex requirements.
+- Study locations.
+
+Keep inclusion and exclusion criteria intact whenever possible.
+
+Every chunk must retain:
+
+- NCT ID.
+- Trial title.
+- Section type.
+- Registry update date.
+- Original source text.
+
+## 4.3 Candidate Retrieval
+
+Search the registry using relevant patient conditions and clinical terminology.
+
+Retrieve a configurable candidate pool, initially targeting approximately 100–200 studies where available.
+
+Then apply Hybrid RAG:
+
+`BM25 + Dense Similarity → RRF → Candidate Ranking`
+
+The candidate pool size must be configurable.
+
+Do not assume the registry will always return 200 studies.
+
+## 4.4 Retrieval Quality
+
+Use separate retrieval metrics:
+
+- Recall@20.
+- MRR.
+- nDCG@20.
+- Precision@K.
+
+Evaluate whether relevant studies are retrieved, independently of whether their eligibility criteria are satisfied.
+
+---
+
+# 5. Eligibility Criteria Extraction
+
+## 5.1 Objective
+
+Convert the natural-language inclusion and exclusion criteria of each trial into structured, machine-evaluable rules.
+
+This component should support complex criteria rather than relying exclusively on simple keyword matching.
+
+## 5.2 Structured Eligibility Representation
+
+Suggested schema:
+
+```json
+{
+  "nct_id": "NCT00000000",
+  "inclusion": [
+    {
+      "criterion_id": "INC_001",
+      "field": "age",
+      "operator": ">=",
+      "value": 18,
+      "unit": "years",
+      "original_text": "Example criterion",
+      "confidence": 0.98
+    }
+  ],
+  "exclusion": [
+    {
+      "criterion_id": "EXC_001",
+      "field": "medical_history",
+      "operator": "contains",
+      "value": "specified condition",
+      "original_text": "Example exclusion criterion",
+      "confidence": 0.95
+    }
+  ]
+}
+```
+
+These values are illustrative, not extracted from an actual study.
+
+## 5.3 Supported Criterion Types
+
+Initially support:
+
+- Age ranges.
+- Sex requirements.
+- Medical conditions.
+- Comorbidities.
+- Previous treatments.
+- Medication requirements.
+- Laboratory thresholds.
+- Pregnancy-related requirements where relevant.
+- Previous procedures.
+- Time-based conditions.
+- Geographic requirements where available.
+
+## 5.4 Parsing Strategy
+
+Use a hybrid approach:
+
+**Deterministic extraction**
+- Numeric thresholds.
+- Age ranges.
+- Units.
+- Simple logical conditions.
+
+**LLM-assisted extraction**
+- Complex natural-language requirements.
+- Multiple conditions within a single criterion.
+- Context-dependent medical terminology.
+- Nested AND/OR requirements.
+
+The LLM must produce structured output validated by Pydantic.
+
+If parsing confidence is insufficient, mark the criterion as requiring manual review.
+
+Never execute arbitrary code or expressions generated by the LLM.
+
+---
+
+# 6. Deterministic Eligibility Evaluation Engine
+
+This is the most important component of the feature.
+
+The LLM must not independently make final eligibility decisions.
+
+## 6.1 Evaluation Logic
+
+Compare each structured trial criterion against the normalized patient profile.
+
+Each criterion must return one of four states:
+
+| State | Meaning |
+|---|---|
+| PASS | Available evidence satisfies the criterion |
+| FAIL | Available evidence contradicts the criterion |
+| UNKNOWN | Required patient information is unavailable |
+| REVIEW | Criterion is ambiguous or requires human interpretation |
+
+## 6.2 Overall Eligibility Classification
+
+**Potentially eligible**
+
+All required criteria have been evaluated and appear satisfied.
+
+**Needs review**
+
+One or more criteria are unknown, ambiguous, or require additional verification.
+
+**Not eligible**
+
+At least one mandatory inclusion criterion fails or an applicable exclusion criterion is triggered.
+
+A FAIL on a mandatory criterion must not be overridden by a high similarity score.
+
+## 6.3 Important Evaluation Rules
+
+1. Missing information must never be interpreted as PASS.
+2. Uncertain evidence must not be treated as verified.
+3. Conflicting patient records must trigger REVIEW.
+4. Every evaluation must retain its source evidence.
+5. Every exclusion criterion must be independently evaluated.
+6. Temporal requirements must account for the date of the evidence.
+7. Unit conversion must use validated conversion logic.
+8. Complex criteria must not be evaluated through approximate keyword matching alone.
+
+## 6.4 Explainability
+
+For every criterion, preserve:
+
+- Original trial requirement.
+- Normalized rule.
+- Patient attribute used.
+- Evidence source.
+- Evaluation result.
+- Explanation.
+- Confidence.
+- Reason for UNKNOWN or REVIEW.
+
+This information must be available to the frontend.
+
+---
+
+# 7. Trial Reranking
+
+## 7.1 Two-Stage Ranking
+
+First retrieve relevant candidates through Hybrid RAG.
+
+Then evaluate eligibility and rerank candidates.
+
+Suggested ranking signals:
+
+| Signal | Purpose |
+|---|---|
+| Semantic similarity | Clinical context relevance |
+| BM25 relevance | Exact terminology |
+| RRF score | Combined retrieval ranking |
+| Condition match | Relevance to documented conditions |
+| Intervention match | Relevant treatment context |
+| Eligibility status | Whether criteria appear satisfied |
+| Recruitment status | Current study availability |
+| Location relevance | Geographic convenience, if requested |
+
+## 7.2 Ranking Rules
+
+- Hard eligibility failures must not be overridden by semantic relevance.
+- Unknown eligibility must be clearly exposed.
+- Recruitment status must be obtained from current registry data.
+- Location should influence ranking only when requested or configured.
+- The system must not equate trial phase with suitability.
+
+## 7.3 Top 20 Output
+
+Return exactly up to 20 relevant candidates, depending on available studies.
+
+Prefer potentially eligible studies when sorting results, but retain relevant studies requiring review.
+
+Clearly separate:
+
+1. Potentially eligible.
+2. Needs review.
+3. Not eligible.
+
+Do not hide potentially important relevant studies simply because some eligibility information is unavailable.
+
+---
+
+# 8. LangGraph Integration
+
+Reuse the existing LangGraph architecture.
+
+Do not create an unnecessarily large multi-agent system.
+
+Create a dedicated clinical trial matching workflow.
+
+## 8.1 Proposed Workflow
+
+```text
+START
+  |
+  v
+validate_patient_access
+  |
+  v
+build_patient_profile
+  |
+  v
+retrieve_registry_candidates
+  |
+  v
+normalize_trial_records
+  |
+  v
+hybrid_trial_retrieval
+  |
+  v
+parse_eligibility_criteria
+  |
+  v
+evaluate_eligibility
+  |
+  v
+rerank_candidates
+  |
+  v
+validate_evidence_and_results
+  |
+  v
+human_review_if_required
+  |
+  v
+finalize_trial_matches
+  |
+  v
+END
+```
+
+## 8.2 Node Responsibilities
+
+| Node | Responsibility |
+|---|---|
+| validate_patient_access | Verify patient authorization |
+| build_patient_profile | Extract authorized evidence |
+| retrieve_registry_candidates | Query ClinicalTrials.gov |
+| normalize_trial_records | Standardize registry data |
+| hybrid_trial_retrieval | BM25 + dense + RRF |
+| parse_eligibility_criteria | Extract structured rules |
+| evaluate_eligibility | Deterministic evaluation |
+| rerank_candidates | Rank the final candidates |
+| validate_evidence_and_results | Verify citations and provenance |
+| human_review_if_required | Route ambiguous results |
+| finalize_trial_matches | Persist and return results |
+
+## 8.3 State Management
+
+Store compact identifiers and structured summaries.
+
+Do not put entire medical documents or unnecessary raw patient information into LangGraph state.
+
+Persist workflow results through the existing database layer.
+
+---
+
+# 9. Database Changes
+
+Reuse the existing SQLAlchemy database architecture.
+
+Introduce the following tables.
+
+## 9.1 ClinicalTrial
+
+Stores normalized registry information.
+
+Fields:
+
+- id
+- nct_id (unique)
+- title
+- brief_summary
+- conditions
+- interventions
+- phase
+- study_type
+- recruitment_status
+- eligibility_text
+- minimum_age
+- maximum_age
+- sex
+- locations
+- registry_updated_at
+- fetched_at
+- source_url
+
+## 9.2 TrialEligibilityRule
+
+Stores parsed eligibility requirements.
+
+Fields:
+
+- id
+- trial_id
+- criterion_id
+- criterion_type
+- original_text
+- normalized_rule
+- confidence
+- parser_version
+- review_status
+
+## 9.3 TrialMatch
+
+Stores matching sessions.
+
+Fields:
+
+- id
+- patient_id
+- status
+- profile_version
+- requested_at
+- completed_at
+- matching_version
+- result_count
+
+## 9.4 TrialMatchResult
+
+Stores individual trial matches.
+
+Fields:
+
+- id
+- match_id
+- trial_id
+- relevance_score
+- eligibility_status
+- matched_criteria
+- failed_criteria
+- unknown_criteria
+- review_criteria
+- explanation
+- evaluated_at
+
+## 9.5 Database Constraints
+
+- Enforce unique NCT IDs.
+- Add indexes for NCT ID, condition and recruitment status.
+- Enforce patient ownership checks.
+- Keep registry records separate from patient information.
+- Preserve matching history.
+- Avoid unnecessary duplication of medical records.
+- Respect patient data deletion and retention policies.
+
+Use Alembic migrations rather than modifying existing database schemas directly.
+
+---
+
+# 10. API Design
+
+Implement a dedicated clinical trial API.
+
+## 10.1 Start Matching
+
+```http
+POST /api/v1/clinical-trials/match/{patient_id}
+```
+
+Purpose:
+
+Start a matching workflow for an authorized patient.
+
+Optional configuration:
+
+- Maximum results (default 20).
+- Location preference.
+- Recruitment-status preference.
+- Conditions to prioritize.
+
+Do not allow arbitrary client-supplied medical evidence to bypass patient authorization.
+
+## 10.2 Retrieve Matching Results
+
+```http
+GET /api/v1/clinical-trials/matches/{match_id}
+```
+
+Returns:
+
+- Matching status.
+- Ranked trials.
+- Relevance scores.
+- Eligibility classification.
+- Criterion-level explanations.
+- Official registry URLs.
+
+## 10.3 Retrieve Trial Details
+
+```http
+GET /api/v1/clinical-trials/{nct_id}
+```
+
+Returns the latest available normalized trial record and its source metadata.
+
+## 10.4 Processing Lifecycle
+
+Support:
+
+- queued
+- processing
+- completed
+- failed
+- needs_review
+
+Heavy registry retrieval and evaluation must not block the initial HTTP request.
+
+Use the existing job architecture where possible, with a persistent background worker for long-running operations.
+
+---
+
+# 11. Frontend Implementation
+
+Add a Clinical Trials section to the existing MediSense dashboard.
+
+## 11.1 Dashboard Components
+
+**Clinical Trial Discovery**
+
+Displays:
+
+- Patient selection.
+- Search initiation.
+- Matching progress.
+- Number of retrieved studies.
+- Number potentially eligible.
+- Number requiring review.
+- Number not eligible.
+
+**Trial Results**
+
+Each result card should display:
+
+- Study title.
+- NCT ID.
+- Recruitment status.
+- Phase.
+- Relevance score.
+- Eligibility status.
+- Study location.
+- Last registry update.
+
+**Eligibility Breakdown**
+
+On expanding a trial:
+
+- Inclusion criteria.
+- Exclusion criteria.
+- Passed criteria.
+- Failed criteria.
+- Unknown criteria.
+- Criteria requiring review.
+- Supporting patient evidence.
+
+**Official Study Details**
+
+Provide a link to the original ClinicalTrials.gov record.
+
+Never imply that a trial is currently recruiting without checking its latest available registry status.
+
+## 11.2 UI Principles
+
+- Keep the interface consistent with the existing MediSense dashboard.
+- Use compact trial cards.
+- Avoid unnecessary dashboards and charts.
+- Make eligibility status immediately visible.
+- Keep explanations readable.
+- Clearly display unknown information.
+- Never display an unverified match as confirmed eligibility.
+
+---
+
+# 12. Security and Privacy
+
+Clinical trial matching processes sensitive medical information.
+
+The implementation must reuse and strengthen existing security controls.
+
+Requirements:
+
+1. Verify patient membership before profile extraction.
+2. Apply authorization before retrieval.
+3. Never expose another patient's evidence.
+4. Avoid transmitting unnecessary patient identifiers to external services.
+5. Do not send identifiable medical records to an external LLM.
+6. Sanitize registry content before using it in LLM prompts.
+7. Treat registry text as untrusted input.
+8. Log match operations without logging raw medical content.
+9. Enforce active consent before processing.
+10. Preserve audit records.
+11. Provide secure data deletion.
+12. Use bounded external API calls and retries.
+
+The existing MediSense consent enforcement gap must be addressed before enabling this feature for real patient data.
+
+---
+
+# 13. Evaluation and Testing
+
+Testing must cover both retrieval quality and eligibility correctness.
+
+## 13.1 Retrieval Evaluation
+
+Use a manually labelled synthetic trial dataset.
+
+Metrics:
+
+- Recall@20.
+- Precision@20.
+- MRR.
+- nDCG@20.
+
+Compare:
+
+- BM25.
+- Dense retrieval.
+- Hybrid RAG.
+- Hybrid RAG with reranking.
+
+## 13.2 Eligibility Evaluation
+
+Create synthetic patient profiles with known expected outcomes.
+
+Test:
+
+- Age boundaries.
+- Missing age.
+- Missing sex information.
+- Multiple inclusion criteria.
+- Exclusion criteria.
+- Conflicting evidence.
+- Missing laboratory values.
+- Unit conversion.
+- Complex logical requirements.
+- Ambiguous natural-language criteria.
+
+Metrics:
+
+- Criterion extraction precision and recall.
+- Eligibility classification precision and recall.
+- False-eligible rate.
+- Unknown classification accuracy.
+- Evidence citation correctness.
+
+A particularly important safety metric is the false-eligible rate.
+
+The system must not incorrectly classify a patient as potentially eligible when a known mandatory exclusion criterion has failed.
+
+## 13.3 Integration Testing
+
+Test:
+
+- Registry API failures.
+- Rate limiting.
+- Duplicate records.
+- Cache invalidation.
+- Database persistence.
+- Patient authorization.
+- Consent revocation.
+- Workflow retries.
+- Interrupted processing.
+- Stale recruitment information.
+
+All tests should use synthetic patient information.
+
+---
+
+# 14. Performance and Resource Optimization
+
+The project should retain its CPU-friendly, zero-mandatory-spend philosophy.
+
+Recommendations:
+
+- Reuse the existing embedding adapter.
+- Cache normalized trial records.
+- Avoid repeatedly embedding unchanged trial content.
+- Process candidate studies in bounded batches.
+- Use deterministic Python evaluation wherever possible.
+- Use LLM calls only for criteria that genuinely require natural-language interpretation.
+- Avoid loading large models during API startup.
+- Use configurable retrieval candidate limits.
+- Use asynchronous HTTP requests.
+- Avoid creating a separate vector database unnecessarily.
+
+Do not introduce Redis, Celery or additional infrastructure unless the actual workload justifies it. A persistent worker implementation is necessary, but the simplest architecture compatible with the existing deployment should be preferred.
+
+---
+
+# 15. Implementation Phases
+
+## Phase 1 — Registry Integration
+
+- Implement ClinicalTrials.gov client.
+- Retrieve study records.
+- Normalize registry responses.
+- Add caching.
+- Add API failure handling.
+- Create database models.
+
+**Deliverable:** Searchable clinical trial registry data.
+
+## Phase 2 — Hybrid Trial Retrieval
+
+- Implement trial-specific chunking.
+- Reuse BM25.
+- Reuse dense embedding adapter.
+- Integrate RRF.
+- Evaluate retrieval quality.
+
+**Deliverable:** Relevant trial candidate retrieval.
+
+## Phase 3 — Eligibility Engine
+
+- Implement structured criteria schemas.
+- Implement deterministic criteria evaluation.
+- Add LLM-assisted criteria extraction where needed.
+- Implement PASS, FAIL, UNKNOWN and REVIEW.
+- Preserve criterion-level evidence.
+
+**Deliverable:** Explainable eligibility assessments.
+
+## Phase 4 — Ranking and Orchestration
+
+- Implement trial reranking.
+- Integrate with LangGraph.
+- Add workflow persistence.
+- Add conditional human review.
+- Add matching result persistence.
+
+**Deliverable:** Complete top-20 matching workflow.
+
+## Phase 5 — Frontend
+
+- Add Clinical Trials dashboard.
+- Add matching progress.
+- Add result cards.
+- Add eligibility breakdown.
+- Add registry links.
+
+**Deliverable:** Usable clinical trial discovery interface.
+
+## Phase 6 — Validation
+
+- Add synthetic evaluation datasets.
+- Run retrieval benchmarks.
+- Run eligibility tests.
+- Test authorization and consent enforcement.
+- Verify frontend build.
+- Verify database integration.
+- Verify Docker deployment.
+
+**Deliverable:** Tested and demonstrable clinical trial matching feature.
+
+---
+
+# 16. Acceptance Criteria
+
+The feature is considered implemented when:
+
+- [ ] ClinicalTrials.gov API integration works.
+- [ ] Trial records are normalized and cached.
+- [ ] Trial retrieval supports BM25 and dense search.
+- [ ] RRF combines retrieval results.
+- [ ] Patient profiles are constructed from authorized evidence.
+- [ ] Inclusion and exclusion criteria are extracted.
+- [ ] Eligibility is evaluated deterministically where possible.
+- [ ] PASS, FAIL, UNKNOWN and REVIEW are supported.
+- [ ] The system returns up to 20 relevant trials.
+- [ ] Every result has a relevance score.
+- [ ] Every result has an eligibility classification.
+- [ ] Criterion-level explanations are available.
+- [ ] Evidence provenance is preserved.
+- [ ] Registry links are available.
+- [ ] Matching sessions are persisted.
+- [ ] Authorization and consent checks are enforced.
+- [ ] Synthetic evaluation tests pass.
+- [ ] The existing MediSense features continue working.
+
+---
+
+# 17. Explicit Scope Restrictions
+
+To prevent unnecessary implementation complexity:
+
+DO NOT:
+
+- Build a separate medical RAG system.
+- Create unnecessary autonomous agents.
+- Replace the existing LangGraph architecture.
+- Introduce a new vector database without justification.
+- Make LLMs the final eligibility decision-makers.
+- Assume unknown medical attributes are negative.
+- Treat relevance scores as enrollment probabilities.
+- Automatically recommend treatments.
+- Automatically enroll patients.
+- Claim that trial matching establishes medical suitability.
+- Replace existing authentication or authorization systems.
+- Rewrite existing working modules.
+
+The clinical trial module must remain isolated, reusable and integrated with the existing MediSense architecture.
+
+---
+
+# 18. Final Architecture Decision
+
+The recommended architecture is:
+
+**Hybrid RAG + Deterministic Eligibility Engine + LangGraph Orchestration + LLM-Assisted Criteria Extraction.**
+
+This provides the best balance between:
+
+- Retrieval quality.
+- Explainability.
+- Safety.
+- Resource efficiency.
+- Modularity.
+- Maintainability.
+
+The system should retrieve the 20 most relevant available trials, evaluate their criteria, and rank them with eligibility status clearly separated from relevance.
+
+**Final Product Outcome:**
+
+MediSense AI becomes a medical evidence analysis and clinical trial discovery platform that can process medical reports, organize structured evidence, retrieve relevant clinical studies, evaluate eligibility requirements and present explainable, source-linked trial matches.
+
+**Implementation principle: Extend the existing system. Do not rebuild it.**
