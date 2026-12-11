@@ -1,0 +1,11 @@
+{
+  "name": "MediSense AI",
+  "short_name": "MediSense",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#F8FAFC",
+  "theme_color": "#0F766E",
+  "description": "Multimodal Healthcare Information Support & Clinical Trial Discovery (Synthetic Demo)",
+  "orientation": "portrait-primary",
+  "prefer_related_applications": false
+}

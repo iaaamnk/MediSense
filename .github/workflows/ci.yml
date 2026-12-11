@@ -34,12 +34,14 @@ jobs:
         working-directory: frontend
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: subosito/flutter-action@v2
         with:
-          node-version: "22"
-      - name: Install dependencies
-        run: npm install
-      - name: Typecheck and build Next.js app
+          flutter-version: "3.27.x"
+          channel: "stable"
+      - name: Initialize Flutter web platform, analyze, test, and build
         run: |
-          npx tsc --noEmit
-          npm run build
+          flutter create --platforms=web .
+          flutter pub get
+          flutter analyze
+          flutter test
+          flutter build web --release --dart-define=API_BASE_URL=https://medisense-1-dnbo.onrender.com

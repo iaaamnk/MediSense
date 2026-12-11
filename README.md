@@ -14,7 +14,7 @@
 - **LangGraph Conditional Workflow:** `validate_and_route` -> bounded concurrent `run_modality_branches` (runs only supplied modalities) -> `normalize_evidence` -> `retrieve_authorized_evidence` -> `synthesize` (deterministic demo fallback or optional OpenAI-compatible HTTP adapter) -> `validate_schema_and_citations` -> conditional routing to `finalize_response` or `human_review_gate`.
 - **Clinical Trial Discovery & Eligibility Matching:** Queries ClinicalTrials.gov API v2 (with offline synthetic registry fallback in `offline_demo` mode), chunks & indexes trials into the existing Hybrid RAG layer, builds a normalized `PatientProfileSchema` without inferring diagnoses from isolated labs, deterministically evaluates inclusion/exclusion criteria (`PASS`, `FAIL`, `UNKNOWN`, `REVIEW`) with validated unit conversions, and ranks up to 20 candidate studies via LangGraph without allowing relevance scores to override hard eligibility failures.
 - **Security, Consent & Observability:** HMAC-SHA256 bearer auth, scrypt password hashing, patient-level ownership and active-consent enforcement (`POST /consent`, `POST /consent/revoke`), audit logs without sensitive payloads, `X-Request-ID` + `X-Process-Time-Ms` headers, sliding-window rate limiter, Alembic database migrations, and `/api/v1/metrics`.
-- **Frontend:** Next.js + TypeScript + Tailwind CSS dashboard (`frontend/`) with one-click synthetic demo loader, multimodal upload, human review actions, Hybrid RAG mode switcher, and LangGraph trace viewer.
+- **Frontend (Flutter Web & Mobile):** Material 3 Flutter client (`frontend/`) supporting Web, Android, and iOS with one-click synthetic demo loader, consent grant/revoke toggle, multimodal upload, human review actions (Approve / Correct / Reject), Hybrid RAG mode switcher, LangGraph trace viewer, and expandable Clinical Trials eligibility breakdown.
 
 ## Architecture & Evaluation Docs
 
@@ -40,12 +40,14 @@ pytest -v
 python -m backend.app.evaluation.benchmark
 ```
 
-### Run Frontend (Requires Node.js 20+)
+### Run Flutter Frontend (Requires Flutter 3.24+ SDK)
 
 ```bash
 cd frontend
-npm install
-npm run dev
+flutter create --platforms=web,android,ios .   # generates native runner files once
+flutter pub get
+flutter test
+flutter run -d chrome --dart-define=API_BASE_URL=http://localhost:8000
 ```
 
 ### Run Full Stack with Docker Compose
@@ -60,8 +62,8 @@ docker compose up --build
 2. In Render, choose **New -> Blueprint** and select this repository; [render.yaml](render.yaml) provisions:
    - `medisense-db` (Render PostgreSQL Free)
    - `medisense-api` (FastAPI + Alembic `upgrade head` on `$PORT`, `MODEL_MODE=demo`, `CLINICAL_TRIALS_MODE=offline_demo` or `live`)
-   - `medisense-web` (Next.js frontend in `frontend/`)
-3. Set `NEXT_PUBLIC_API_URL` on `medisense-web` to the `medisense-api` URL (and optionally narrow `CORS_ORIGINS` on `medisense-api` to the `medisense-web` URL).
+   - `medisense-web` (Flutter Web Docker service in `frontend/` pointing to `https://medisense-1-dnbo.onrender.com`)
+3. Set `API_BASE_URL` on `medisense-web` to your `medisense-api` URL (and optionally narrow `CORS_ORIGINS` on `medisense-api` to the `medisense-web` URL).
 
 ## API Overview
 

@@ -28,16 +28,13 @@ services:
 
   - type: web
     name: medisense-web
-    runtime: node
+    runtime: docker
     plan: free
     rootDir: frontend
-    buildCommand: npm install && npm run build
-    startCommand: npm run start
+    dockerfilePath: ./Dockerfile
     envVars:
-      - key: NODE_VERSION
-        value: 22
-      - key: NEXT_PUBLIC_API_URL
-        sync: false
+      - key: API_BASE_URL
+        value: https://medisense-1-dnbo.onrender.com
 
 databases:
   - name: medisense-db

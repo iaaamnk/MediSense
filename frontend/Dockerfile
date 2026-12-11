@@ -1,17 +1,21 @@
-FROM node:22-alpine
+FROM ghcr.io/cirruslabs/flutter:stable AS build
 
-ARG NEXT_PUBLIC_API_URL=http://localhost:8000
-ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL} \
-    PORT=3000
-
+ARG API_BASE_URL=https://medisense-1-dnbo.onrender.com
 WORKDIR /app
 
-COPY package*.json ./
-RUN npm install
+COPY pubspec.yaml analysis_options.yaml ./
+COPY lib ./lib
+COPY web ./web
+COPY test ./test
 
-COPY . .
-RUN npm run build
+RUN flutter create --platforms=web . \
+    && flutter pub get \
+    && flutter build web --release --dart-define=API_BASE_URL=${API_BASE_URL}
 
-EXPOSE 3000
+FROM nginx:alpine
 
-CMD ["sh", "-c", "npx next start -H 0.0.0.0 -p ${PORT:-3000}"]
+ENV PORT=8080
+COPY --from=build /app/build/web /usr/share/nginx/html
+COPY nginx.conf.template /etc/nginx/templates/default.conf.template
+
+EXPOSE 8080

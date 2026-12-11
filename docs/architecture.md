@@ -4,10 +4,10 @@
 
 ## System Overview
 
-MediSense AI is structured as a **modular monolith** backed by FastAPI, SQLAlchemy (SQLite for zero-setup local development; PostgreSQL/pgvector via Docker Compose), LangGraph for stateful conditional orchestration, and a Next.js + TypeScript frontend.
+MediSense AI is structured as a **modular monolith** backed by FastAPI, SQLAlchemy (SQLite for zero-setup local development; PostgreSQL/pgvector via Docker Compose), LangGraph for stateful conditional orchestration, and a cross-platform Flutter (Web + Android/iOS) frontend.
 
 ```
-Next.js + TypeScript UI (frontend/)
+Flutter Web / Mobile UI (frontend/)
         |
         v
 FastAPI Gateway (backend/app/main.py)
