@@ -12,6 +12,19 @@ from backend.app.schemas import HealthResponse
 router = APIRouter(tags=["health"])
 
 
+@router.get("/")
+async def root_info(settings: Annotated[Settings, Depends(get_settings)]) -> dict[str, str]:
+    """Friendly root endpoint pointing visitors to health, docs, and demo routes."""
+    return {
+        "app_name": settings.app_name,
+        "status": "ok",
+        "model_mode": settings.model_mode,
+        "health": "/health",
+        "docs": "/docs",
+        "demo": "/api/v1/demo",
+    }
+
+
 @router.get("/health", response_model=HealthResponse)
 async def health_check(
     settings: Annotated[Settings, Depends(get_settings)],
